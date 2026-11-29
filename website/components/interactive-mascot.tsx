@@ -44,7 +44,17 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
   const [expression, setExpression] = useState("capri-neutral.png");
   const [chat, setChat] = useState(false);
   const [chatText, setChatText] = useState("");
-  const [chatMessages, setChatMessages] = useState<string[]>([]);
+  const [chatMessages, setChatMessages] = useState<Array<{ id: string; role: "user" | "assistant"; content: string }>>([
+    {
+      id: "welcome",
+      role: "assistant",
+      content: "Hi! I'm Fariz's digital companion. Ask me anything about his engineering projects, airport QA experience, IoT platforms (Aquanotes & Ergoquipt), or research!"
+    }
+  ]);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [currentAssistantId, setCurrentAssistantId] = useState("");
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
   const [departure, setDeparture] = useState<{ x: number; y: number; width: number } | null>(null);
   const imageCache = useRef(new Map<string, HTMLImageElement>());
   const interacting = useRef(0);
@@ -123,6 +133,83 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
     const timer = window.setTimeout(() => setAction(""), 3500);
     return () => window.clearTimeout(timer);
   }, [action, performance, running]);
+
+  useEffect(() => {
+    if (chat) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [chatMessages, chat]);
+
+  const handleSend = async (question: string) => {
+    const text = question.trim();
+    if (!text || isStreaming) return;
+
+    const userEntry = { id: `u-${Date.now()}`, role: "user" as const, content: text };
+    const assistantId = `a-${Date.now()}`;
+    const assistantEntry = { id: assistantId, role: "assistant" as const, content: "" };
+
+    const nextHistory = [...chatMessages.slice(-18), userEntry];
+    setChatMessages([...nextHistory, assistantEntry]);
+    setChatText("");
+    setIsStreaming(true);
+    setCurrentAssistantId(assistantId);
+    interacting.current = Date.now();
+    setExpression("capri-idle-thinking.png");
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          messages: nextHistory.map(m => ({ role: m.role, content: m.content }))
+        }),
+        signal: controller.signal
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || `Request failed (${res.status})`);
+      }
+
+      if (!res.body) throw new Error("No response body received");
+
+      setExpression("capri-idle-attentive.png");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let accumulated = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        accumulated += chunk;
+        setChatMessages(prev =>
+          prev.map(msg => (msg.id === assistantId ? { ...msg, content: accumulated } : msg))
+        );
+      }
+
+      setExpression("capri-idle-happy.png");
+      window.setTimeout(() => setExpression("capri-neutral.png"), 3500);
+    } catch (err: unknown) {
+      if ((err as Error)?.name === "AbortError") return;
+      setExpression("capri-idle-concerned.png");
+      const errorMsg = err instanceof Error ? err.message : "Connection failed";
+      setChatMessages(prev =>
+        prev.map(msg =>
+          msg.id === assistantId
+            ? { ...msg, content: `Error: ${errorMsg}. Silakan coba lagi atau hubungi Fariz langsung.` }
+            : msg
+        )
+      );
+    } finally {
+      setIsStreaming(false);
+      setCurrentAssistantId("");
+      abortControllerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (!chat) return;
@@ -210,7 +297,7 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
         const original = await load(pose === "neutral" ? `expressions/${expression}` : poses[pose].file);
         if (cancelled) return;
         setError(false);
-        const drawOriginal = () => { context.clearRect(0, 0, 512, 512); context.drawImage(original, 0, 0, 512, 512); if (canvas.current) { canvas.current.dataset.frame = "rest"; canvas.current.dataset.pose = pose; } };
+        const drawOriginal = () => { context.clearRect(0, 0, 512, 512); context.drawImage(original, 0, 0, 512, 512); if (canvas.current) { canvas.current.dataset.frame = "rest"; } };
         drawOriginal();
         if (canvas.current) canvas.current.dataset.action = action;
         if (!running || !action) return;
@@ -286,7 +373,7 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
       }} onPointerCancel={() => { drag.current = null; setDragging(false); }}>
       {(!companion || reply >= 0) && <p className={styles.speech} aria-live="polite">{reply >= 0 ? replies[reply] : "You're curious. Good. Pick something interesting."}</p>}
       <button type="button" data-character className={styles.character} aria-label="Interact with digital visitor" onClick={event => { if (!companion || event.detail === 0) interact(); }}>
-        <canvas ref={canvas} width={512} height={512} role="img" aria-label="Pink-haired digital visitor performing animated gestures" />
+        <canvas ref={canvas} width={512} height={512} data-pose="" role="img" aria-label="Pink-haired digital visitor performing animated gestures" />
         {action === "wave" && running && <Image unoptimized width={512} height={512} key={performance} src="/visitor/wave.webp" className={styles.wave} alt="Digital visitor waving" />}
         {pose.startsWith("music") && running && <span className={styles.notes} aria-hidden="true">{["01-eighth-cyan", "02-beamed-lime", "03-quarter-pink", "04-sixteenth-violet"].map((note, index) => <Image unoptimized width={64} height={64} key={note} src={`/visitor/music/${note}.webp`} alt="" style={{ animationDelay: `${index * .6}s`, left: `${30 + index * 12}%` }} />)}</span>}
         {error && <span className={styles.error}>Character artwork unavailable.</span>}
@@ -307,11 +394,38 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
         <button type="button" onClick={() => { const rect = host.current?.getBoundingClientRect(); if (rect) setDeparture({ x: rect.left, y: rect.top, width: rect.width }); setTravel(true); }}>Preview teleport</button>
       </details>}
       {chat && <section className={styles.chat} aria-label="Portfolio chat preview" onKeyDown={event => { if (event.key === "Escape") { setChat(false); host.current?.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus(); } }}>
-        <header><strong>Got questions?</strong><button type="button" aria-label="Close portfolio chat" onClick={() => setChat(false)}>Close</button></header>
-        <p className={styles.notice}>Preview only. AI replies are not connected yet. Messages stay in this tab and are not sent to a server.</p>
-        <div className={styles.messages} role="log" aria-live="polite"><p>Curious about Fariz? Start with his work or experience.</p>{chatMessages.map((text, index) => <p key={index}>{text}</p>)}</div>
+        <header>
+          <strong>Ask Fariz&apos;s AI Assistant</strong>
+          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+            <button type="button" aria-label="Reset chat messages" onClick={() => setChatMessages([{ id: "welcome", role: "assistant", content: "Hi! I'm Fariz's digital companion. Ask me anything about his engineering projects, airport QA experience, IoT platforms, or skills!" }])}>Reset</button>
+            <button type="button" aria-label="Close portfolio chat" onClick={() => setChat(false)}>Close</button>
+          </div>
+        </header>
+        <p className={styles.notice}>AI portfolio companion powered by Gemini & pgvector. Answers in Indonesian or English.</p>
+        <div className={styles.messages} role="log" aria-live="polite">
+          {chatMessages.map(msg => (
+            <div key={msg.id} className={msg.role === "user" ? styles.msgUser : styles.msgAssistant}>
+              {msg.content}
+              {isStreaming && msg.id === currentAssistantId && <span className={styles.cursor} aria-hidden="true" />}
+            </div>
+          ))}
+          <div ref={messagesEndRef} />
+        </div>
+        <div className={styles.suggestions} aria-label="Quick questions">
+          {["What has Fariz built?", "Pengalaman kerja di Bandara?", "Aquanotes IoT platform?", "Cara kontak Fariz?"].map(chip => (
+            <button key={chip} type="button" className={styles.chip} disabled={isStreaming} onClick={() => void handleSend(chip)}>
+              {chip}
+            </button>
+          ))}
+        </div>
         <nav aria-label="Learn about Fariz"><Link href="/projects">Projects</Link><Link href="/experience">Experience</Link><Link href="/contact">Contact</Link></nav>
-        <form onSubmit={event => { event.preventDefault(); const text = chatText.trim(); if (!text) return; setChatMessages(value => [...value.slice(-18), text, "Message kept in this preview. For now, explore the links above or contact Fariz directly."]); setChatText(""); }}><label htmlFor={companion ? "visitor-question" : "hero-question"}>Your question</label><div><input id={companion ? "visitor-question" : "hero-question"} maxLength={1000} value={chatText} onChange={event => setChatText(event.target.value)} placeholder="What has Fariz built?" /><button type="submit" disabled={!chatText.trim()}>Send</button></div></form>
+        <form onSubmit={event => { event.preventDefault(); void handleSend(chatText); }}>
+          <label htmlFor={companion ? "visitor-question" : "hero-question"}>Your question</label>
+          <div>
+            <input id={companion ? "visitor-question" : "hero-question"} maxLength={1000} value={chatText} onChange={event => setChatText(event.target.value)} placeholder="Tanya tentang proyek atau keahlian Fariz..." disabled={isStreaming} />
+            <button type="submit" disabled={!chatText.trim() || isStreaming}>{isStreaming ? "..." : "Send"}</button>
+          </div>
+        </form>
       </section>}
       {travel && running && <svg className={styles.lightning} viewBox="0 0 200 240" aria-hidden="true"><path d={lightning} /></svg>}
       {departure && travel && running && <svg className={`${styles.lightning} ${styles.departure}`} style={{ left: departure.x, top: departure.y, width: departure.width }} viewBox="0 0 200 240" aria-hidden="true"><path d={lightning} /></svg>}
