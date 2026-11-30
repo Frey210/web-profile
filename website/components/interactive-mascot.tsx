@@ -10,6 +10,8 @@ import sprites from "@/lib/visitor-sprites.json";
 import { MessageCircle, Settings2, Pause, Play, EyeOff } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 type Pose = "seat" | "hang" | "sleep" | "floor" | "left" | "right" | "upside" | "crouch" | "music-seat" | "music-floor" | "neutral";
 type Location = { x: number; y: number; pose: Pose };
@@ -158,6 +160,12 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 45000);
+    let accumulated = "";
 
     try {
       const res = await fetch("/api/chat", {
@@ -179,13 +187,21 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
       setExpression("capri-idle-attentive.png");
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let accumulated = "";
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         const chunk = decoder.decode(value, { stream: true });
-        accumulated += chunk;
+        if (chunk) {
+          accumulated += chunk;
+          setChatMessages(prev =>
+            prev.map(msg => (msg.id === assistantId ? { ...msg, content: accumulated } : msg))
+          );
+        }
+      }
+      const tail = decoder.decode();
+      if (tail) {
+        accumulated += tail;
         setChatMessages(prev =>
           prev.map(msg => (msg.id === assistantId ? { ...msg, content: accumulated } : msg))
         );
@@ -194,17 +210,27 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
       setExpression("capri-idle-happy.png");
       window.setTimeout(() => setExpression("capri-neutral.png"), 3500);
     } catch (err: unknown) {
-      if ((err as Error)?.name === "AbortError") return;
+      if ((err as Error)?.name === "AbortError" && !timedOut) return;
       setExpression("capri-idle-concerned.png");
-      const errorMsg = err instanceof Error ? err.message : "Connection failed";
+      const errorMsg = timedOut
+        ? "Response timeout. Silakan coba lagi."
+        : err instanceof Error
+          ? err.message
+          : "Connection failed";
       setChatMessages(prev =>
         prev.map(msg =>
           msg.id === assistantId
-            ? { ...msg, content: `Error: ${errorMsg}. Silakan coba lagi atau hubungi Fariz langsung.` }
+            ? {
+                ...msg,
+                content: accumulated
+                  ? `${accumulated}\n\n*(${errorMsg})*`
+                  : `Error: ${errorMsg}. Silakan coba lagi atau hubungi Fariz langsung.`
+              }
             : msg
         )
       );
     } finally {
+      window.clearTimeout(timeoutId);
       setIsStreaming(false);
       setCurrentAssistantId("");
       abortControllerRef.current = null;
@@ -400,12 +426,39 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
         </header>
         <p className={styles.notice}>AI portfolio companion powered by Gemini & pgvector. Answers in Indonesian or English.</p>
         <div className={styles.messages} role="log" aria-live="polite">
-          {chatMessages.map(msg => (
-            <div key={msg.id} className={msg.role === "user" ? styles.msgUser : styles.msgAssistant}>
-              {msg.content}
-              {isStreaming && msg.id === currentAssistantId && <span className={styles.cursor} aria-hidden="true" />}
-            </div>
-          ))}
+          {chatMessages.map(msg => {
+            const streamingThis = isStreaming && msg.id === currentAssistantId;
+            return msg.role === "user" ? (
+              <div key={msg.id} className={styles.msgUser}>{msg.content}</div>
+            ) : (
+              <div
+                key={msg.id}
+                className={styles.msgAssistant}
+                data-streaming={streamingThis && msg.content.length > 0 ? "true" : undefined}
+              >
+                {msg.content ? (
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      a: ({ href, children }) => (
+                        <a
+                          href={href}
+                          target={href?.startsWith("http") ? "_blank" : undefined}
+                          rel={href?.startsWith("http") ? "noreferrer" : undefined}
+                        >
+                          {children}
+                        </a>
+                      )
+                    }}
+                  >
+                    {msg.content}
+                  </ReactMarkdown>
+                ) : (
+                  streamingThis && <span className={styles.cursor} aria-hidden="true" />
+                )}
+              </div>
+            );
+          })}
           <div ref={messagesEndRef} />
         </div>
         <div className={styles.suggestions} aria-label="Quick questions">
@@ -419,7 +472,19 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
           <Link href="/projects">Projects</Link>
           <Link href="/experience">Experience</Link>
           <Link href="/contact">Contact</Link>
-          <button type="button" className={styles.resetBtn} aria-label="Reset chat messages" onClick={() => setChatMessages([{ id: "welcome", role: "assistant", content: "Hi! I'm Fariz's digital companion. Ask me anything about his engineering projects, airport QA experience, IoT platforms, or skills!" }])}>Reset</button>
+          <button
+            type="button"
+            className={styles.resetBtn}
+            aria-label="Reset chat messages"
+            onClick={() => {
+              abortControllerRef.current?.abort();
+              setIsStreaming(false);
+              setCurrentAssistantId("");
+              setChatMessages([{ id: "welcome", role: "assistant", content: "Hi! I'm Fariz's digital companion. Ask me anything about his engineering projects, airport QA experience, IoT platforms, or skills!" }]);
+            }}
+          >
+            Reset
+          </button>
         </nav>
         <form onSubmit={event => { event.preventDefault(); void handleSend(chatText); }}>
           <label htmlFor={companion ? "visitor-question" : "hero-question"}>Your question</label>

@@ -13,6 +13,27 @@ type GeminiContent = {
   parts: { text: string }[];
 };
 
+function extractTextFromSseLine(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("data: ")) return "";
+  const jsonStr = trimmed.slice(6);
+  if (!jsonStr || jsonStr === "[DONE]") return "";
+  try {
+    const parsed = JSON.parse(jsonStr);
+    const parts = parsed?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) return "";
+    let out = "";
+    for (const part of parts) {
+      if (typeof part?.text === "string" && part.text.length > 0) {
+        out += part.text;
+      }
+    }
+    return out;
+  } catch {
+    return "";
+  }
+}
+
 export async function createGeminiStream({
   systemPrompt,
   messages,
@@ -27,15 +48,14 @@ export async function createGeminiStream({
     throw new Error("Missing GOOGLE_GENERATIVE_AI_KEY");
   }
 
-  // Format system instruction with retrieved context
   let finalSystemPrompt = systemPrompt;
   if (contextSnippets && contextSnippets.length > 0) {
-    finalSystemPrompt += "\n\n--- RETRIEVED CONTEXT FROM FARIZ'S PORTFOLIO & REPOSITORIES ---\n" +
+    finalSystemPrompt +=
+      "\n\n--- RETRIEVED CONTEXT FROM FARIZ'S PORTFOLIO & REPOSITORIES ---\n" +
       contextSnippets.join("\n\n") +
       "\n--- END OF RETRIEVED CONTEXT ---";
   }
 
-  // Format contents for Gemini
   const contents: GeminiContent[] = messages.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }]
@@ -65,59 +85,33 @@ export async function createGeminiStream({
     throw new Error(`Gemini upstream error ${upstreamRes.status}: ${errText}`);
   }
 
-  const upstreamReader = upstreamRes.body.getReader();
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let lineBuffer = "";
 
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        const { done, value } = await upstreamReader.read();
-        if (done) {
-          if (lineBuffer.trim()) {
-            const trimmed = lineBuffer.trim();
-            if (trimmed.startsWith("data: ")) {
-              const jsonStr = trimmed.slice(6);
-              try {
-                const parsed = JSON.parse(jsonStr);
-                const chunk = parsed?.candidates?.[0]?.content?.parts?.[0]?.text;
-                if (chunk) controller.enqueue(encoder.encode(chunk));
-              } catch {
-                // Ignore parse errors on terminal fragment
-              }
-            }
-          }
-          controller.close();
-          return;
+  const sseToTextTransform = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      lineBuffer += decoder.decode(chunk, { stream: true });
+      const lines = lineBuffer.split("\n");
+      lineBuffer = lines.pop() ?? "";
+
+      for (const line of lines) {
+        const text = extractTextFromSseLine(line);
+        if (text) {
+          controller.enqueue(encoder.encode(text));
         }
-
-        lineBuffer += decoder.decode(value, { stream: true });
-        const lines = lineBuffer.split("\n");
-        lineBuffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data: ")) continue;
-          const jsonStr = trimmed.slice(6);
-          if (jsonStr === "[DONE]") continue;
-
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const chunk = parsed?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (chunk) {
-              controller.enqueue(encoder.encode(chunk));
-            }
-          } catch {
-            // Incomplete JSON or malformed chunk, skip
-          }
-        }
-      } catch (err) {
-        controller.error(err);
       }
     },
-    cancel() {
-      upstreamReader.cancel();
+    flush(controller) {
+      lineBuffer += decoder.decode();
+      if (lineBuffer.trim()) {
+        const text = extractTextFromSseLine(lineBuffer);
+        if (text) {
+          controller.enqueue(encoder.encode(text));
+        }
+      }
     }
   });
+
+  return upstreamRes.body.pipeThrough(sseToTextTransform);
 }
