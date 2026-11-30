@@ -1,4 +1,12 @@
-const GEMINI_KEY = process.env.GOOGLE_GENERATIVE_AI_KEY || "";
+function getGeminiKey(): string {
+  return (
+    process.env.GOOGLE_GENERATIVE_AI_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    ""
+  ).trim();
+}
 
 type GeminiContent = {
   role: "user" | "model";
@@ -14,7 +22,8 @@ export async function createGeminiStream({
   messages: { role: "user" | "assistant"; content: string }[];
   contextSnippets?: string[];
 }): Promise<ReadableStream<Uint8Array>> {
-  if (!GEMINI_KEY) {
+  const apiKey = getGeminiKey();
+  if (!apiKey) {
     throw new Error("Missing GOOGLE_GENERATIVE_AI_KEY");
   }
 
@@ -32,7 +41,7 @@ export async function createGeminiStream({
     parts: [{ text: m.content }]
   }));
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${GEMINI_KEY}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse&key=${apiKey}`;
 
   const upstreamRes = await fetch(url, {
     method: "POST",

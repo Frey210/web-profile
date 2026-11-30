@@ -396,10 +396,7 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
       {chat && <section className={styles.chat} aria-label="Portfolio chat preview" onKeyDown={event => { if (event.key === "Escape") { setChat(false); host.current?.querySelector<HTMLButtonElement>('[aria-expanded]')?.focus(); } }}>
         <header>
           <strong>Ask Fariz&apos;s AI Assistant</strong>
-          <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-            <button type="button" aria-label="Reset chat messages" onClick={() => setChatMessages([{ id: "welcome", role: "assistant", content: "Hi! I'm Fariz's digital companion. Ask me anything about his engineering projects, airport QA experience, IoT platforms, or skills!" }])}>Reset</button>
-            <button type="button" aria-label="Close portfolio chat" onClick={() => setChat(false)}>Close</button>
-          </div>
+          <button type="button" aria-label="Close portfolio chat" onClick={() => setChat(false)}>Close</button>
         </header>
         <p className={styles.notice}>AI portfolio companion powered by Gemini & pgvector. Answers in Indonesian or English.</p>
         <div className={styles.messages} role="log" aria-live="polite">
@@ -418,7 +415,12 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
             </button>
           ))}
         </div>
-        <nav aria-label="Learn about Fariz"><Link href="/projects">Projects</Link><Link href="/experience">Experience</Link><Link href="/contact">Contact</Link></nav>
+        <nav aria-label="Learn about Fariz">
+          <Link href="/projects">Projects</Link>
+          <Link href="/experience">Experience</Link>
+          <Link href="/contact">Contact</Link>
+          <button type="button" className={styles.resetBtn} aria-label="Reset chat messages" onClick={() => setChatMessages([{ id: "welcome", role: "assistant", content: "Hi! I'm Fariz's digital companion. Ask me anything about his engineering projects, airport QA experience, IoT platforms, or skills!" }])}>Reset</button>
+        </nav>
         <form onSubmit={event => { event.preventDefault(); void handleSend(chatText); }}>
           <label htmlFor={companion ? "visitor-question" : "hero-question"}>Your question</label>
           <div>

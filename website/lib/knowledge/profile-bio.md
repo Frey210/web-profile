@@ -27,7 +27,7 @@ Saat ini, Fariz memegang peran ganda profesional:
 ## Informasi Pribadi & Kontak Resmi
 - **Nama Lengkap:** Fariz Achmad Faizal, S.T.
 - **Domisili / Lokasi:** Makassar, Sulawesi Selatan, Indonesia.
-- **Email:** achmadfariz210@gmail.com
+- **Email:** farizachmadfaizal@gmail.com
 - **Website Resmi / Lab:** https://farlabs.my.id
 - **LinkedIn:** https://www.linkedin.com/in/fariz-ac
 - **GitHub:** https://github.com/Frey210

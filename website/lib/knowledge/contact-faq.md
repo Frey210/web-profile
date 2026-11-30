@@ -25,7 +25,7 @@
 
 ### Q: Bagaimana cara menghubungi Fariz?
 **A:** Kontak resmi yang dapat dihubungi:
-- **Email:** achmadfariz210@gmail.com
+- **Email:** farizachmadfaizal@gmail.com
 - **LinkedIn:** https://www.linkedin.com/in/fariz-ac
 - **GitHub:** https://github.com/Frey210
 - **Website Resmi:** https://farlabs.my.id

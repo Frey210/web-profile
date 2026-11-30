@@ -1,13 +1,27 @@
 import type { MatchContext } from "./types";
 
-const GEMINI_KEY = process.env.GOOGLE_GENERATIVE_AI_KEY || "";
-const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || "").replace(/\/+$/, "");
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+function getGeminiKey(): string {
+  return (
+    process.env.GOOGLE_GENERATIVE_AI_KEY ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    ""
+  ).trim();
+}
+
+function getSupabaseConfig() {
+  const rawUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "").trim();
+  const url = rawUrl.replace(/\/rest\/v1\/?$/i, "").replace(/\/+$/, "");
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || "").trim();
+  return { url, key };
+}
 
 export async function getQueryEmbedding(text: string): Promise<number[] | null> {
-  if (!GEMINI_KEY) return null;
+  const apiKey = getGeminiKey();
+  if (!apiKey) return null;
   try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent?key=${GEMINI_KEY}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent?key=${apiKey}`;
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -36,17 +50,18 @@ export async function retrieveRelevantContext(
   matchCount = 4,
   matchThreshold = 0.3
 ): Promise<MatchContext[]> {
-  if (!SUPABASE_URL || !SUPABASE_KEY || !embedding?.length) {
+  const { url: supabaseUrl, key: supabaseKey } = getSupabaseConfig();
+  if (!supabaseUrl || !supabaseKey || !embedding?.length) {
     return [];
   }
 
   try {
-    const url = `${SUPABASE_URL}/rest/v1/rpc/match_chat_contexts`;
+    const url = `${supabaseUrl}/rest/v1/rpc/match_chat_contexts`;
     const res = await fetch(url, {
       method: "POST",
       headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
