@@ -462,7 +462,7 @@ export function InteractiveMascot({ companion = false }: { companion?: boolean }
           <div ref={messagesEndRef} />
         </div>
         <div className={styles.suggestions} aria-label="Quick questions">
-          {["What has Fariz built?", "Pengalaman kerja di Bandara?", "Aquanotes IoT platform?", "Cara kontak Fariz?"].map(chip => (
+          {["What has Fariz built?", "Tell me about Aquanotes", "Pengalaman kerja di Bandara?", "Cara kontak Fariz?"].map(chip => (
             <button key={chip} type="button" className={styles.chip} disabled={isStreaming} onClick={() => void handleSend(chip)}>
               {chip}
             </button>
